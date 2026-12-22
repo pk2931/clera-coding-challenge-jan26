@@ -1,5 +1,8 @@
 {
+  "lock": false,
   "imports": {
-    "@supabase/functions-js": "jsr:@supabase/functions-js@^2.4.0"
+    "@ai-sdk/openai": "npm:@ai-sdk/openai@3.0.150",
+    "ai": "npm:ai@6.0.351",
+    "zod": "npm:zod@4.6.7"
   }
 }

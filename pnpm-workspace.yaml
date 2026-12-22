@@ -1,0 +1,5 @@
+allowBuilds:
+  supabase: true
+  deno: true
+  esbuild: true
+  "@depot/cli": false

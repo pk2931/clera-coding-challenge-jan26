@@ -2,48 +2,43 @@
 node_modules/
 .pnpm-store/
 
-# Next.js
+# Environment files and local key material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Next.js and build artifacts
 .next/
 out/
+next-env.d.ts
+dist/
 build/
+*.tsbuildinfo
+.vercel/
 
-# Environment files
-.env
-.env.local
-.env.*.local
-.env.development
-.env.production
-
-# Supabase
-supabase/.branches
-supabase/.temp
+# Local infrastructure
+supabase/.branches/
+supabase/.temp/
 .supabase/
+.trigger/
 
-# IDE
+# IDE and OS
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
 .idea/
 *.swp
 *.swo
-
-# OS
 .DS_Store
+__MACOSX/
 Thumbs.db
 
-# Debug logs
+# Logs and test output
+*.log
 npm-debug.log*
 pnpm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-
-# TypeScript
-*.tsbuildinfo
-
-# Testing
 coverage/
-
-# Misc
-*.log
-.vercel
-

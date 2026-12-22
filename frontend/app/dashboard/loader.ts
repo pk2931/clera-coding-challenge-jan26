@@ -1,44 +1,27 @@
-import type { MatchMetrics } from "./page";
+import "server-only";
 
-// =============================================================================
-// ⚠️  DISCLAIMER
-// =============================================================================
-// This loader is EXAMPLE SCAFFOLDING. You should:
-// - Define your own data types based on your solution
-// - Implement actual database queries to SurrealDB
-// - Add whatever data fetching logic your dashboard needs
-//
-// The structure here is just one possible approach - feel free to do
-// something completely different!
-// =============================================================================
+const localFunctionsUrl = "http://127.0.0.1:54321/functions/v1/";
 
-export interface DashboardData {
-  metrics: MatchMetrics;
-  // Add whatever your dashboard needs!
-}
+export async function proxyMatchRequest(path: string, method: "GET" | "POST") {
+  const base = process.env.SUPABASE_FUNCTIONS_URL || localFunctionsUrl;
+  const key = process.env.SUPABASE_ANON_KEY;
 
-/**
- * Server-side data loader for the dashboard page.
- *
- * ⚠️ This is placeholder code! Replace with your actual implementation.
- *
- * This function runs on the server and can:
- * - Query SurrealDB directly
- * - Call edge functions
- * - Access server-only resources
- */
-export async function getDashboardData(): Promise<DashboardData> {
-  // Simulate network delay for loading state demo
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  try {
+    const response = await fetch(new URL(path, base.endsWith("/") ? base : `${base}/`), {
+      method,
+      cache: "no-store",
+      headers: key ? { Authorization: `Bearer ${key}`, apikey: key } : undefined,
+      signal: AbortSignal.timeout(method === "POST" ? 55_000 : 12_000),
+    });
 
-  // TODO: Replace with actual SurrealDB or supabase queries
-
-  const metrics: MatchMetrics = {
-    totalApples: 0,
-    totalOranges: 0,
-    totalMatches: 0,
-    successRate: 0,
-  };
-
-  return { metrics };
+    if (!response.headers.get("content-type")?.includes("application/json")) {
+      throw new Error(`Edge Function HTTP ${response.status}`);
+    }
+    return Response.json(await response.json(), { status: response.status });
+  } catch (error) {
+    console.error("Matchmaking backend request failed", error);
+    return Response.json({
+      error: "The matchmaking backend is unavailable. Check that Supabase Edge Functions are running.",
+    }, { status: 502 });
+  }
 }
