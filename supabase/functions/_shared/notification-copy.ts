@@ -149,20 +149,36 @@ function coversOutcome(explanation: string, context: NotificationContext, other:
     context.verifiedPartnerTraits.every(({ phrase }) => includesPhrase(phrase));
 }
 
+function stripTrailingLabels(text: string): string {
+  const footer = /(?:^|(?<=[.!?])\s+|\r?\n[ \t]*)(?:Message ends|Apple|Orange)[.!?]?(?:\s+(?:Message ends|Apple|Orange)[.!?]?)*$/i;
+  return text.trim().replace(footer, "").trimEnd();
+}
+
+export function requireNotificationDraft(draft: NotificationDraft | null): NotificationDraft {
+  const opening = stripTrailingLabels(draft?.opening ?? "");
+  const explanation = stripTrailingLabels(draft?.explanation ?? "");
+  if (!opening && !explanation) {
+    throw new Error("The model returned an empty notification.");
+  }
+  return { opening, explanation };
+}
+
+export function outcomeOpenings(context: NotificationContext): string[] {
+  const partner = context.matchedWith;
+  return partner
+    ? [`I found an ${partner} for you!`, `I found an ${partner} I think you'll get along with!`]
+    : ["We didn't find a match this round.", "I couldn't find a suitable match for you this time."];
+}
+
 export function renderNotification(
   draft: NotificationDraft,
   context: NotificationContext,
   other: NotificationContext | null = null,
 ): string {
-  const rawOpening = draft.opening.trim();
-  const overstated = context.mutualCompatibility !== 100 && /\bperfect match\b/i.test(rawOpening);
-  const namesPartner = !context.matchedWith || new RegExp(`\\b${context.matchedWith}\\b`, "i").test(rawOpening);
-  const opening = rawOpening && namesPartner && !overstated && !internalAttributes.test(rawOpening)
-    ? rawOpening
-    : context.matchedWith
-      ? `I found an ${context.matchedWith} for you!`
-      : "We didn't find a match this round.";
-  const explanation = draft.explanation.trim();
+  const allowedOpenings = outcomeOpenings(context);
+  const proposedOpening = stripTrailingLabels(draft.opening);
+  const opening = allowedOpenings.includes(proposedOpening) ? proposedOpening : allowedOpenings[0];
+  const explanation = stripTrailingLabels(draft.explanation);
   return `${opening}\n\n${coversOutcome(explanation, context, other) ? explanation : fallbackExplanation(context)}`;
 }
 

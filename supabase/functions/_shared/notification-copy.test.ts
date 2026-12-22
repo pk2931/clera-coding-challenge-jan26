@@ -1,7 +1,7 @@
-import { assertEquals, assertStringIncludes } from "std/assert";
+import { assertEquals, assertStringIncludes, assertThrows } from "std/assert";
 import type { Fruit } from "./generateFruit.ts";
 import { rankCandidates } from "./matching.ts";
-import { formatSavedNotification, notificationContexts, renderNotification } from "./notification-copy.ts";
+import { formatSavedNotification, notificationContexts, renderNotification, requireNotificationDraft } from "./notification-copy.ts";
 
 const apple: Fruit = {
   type: "apple",
@@ -74,4 +74,60 @@ Deno.test("open preferences and no-match messages do not invent directional or m
   assertEquals(renderNotification({ opening: "", explanation: "" }, noMatch.incoming),
     "We didn't find a match this round.\n\nThere are no potential partners in the pool yet.");
   assertEquals(noMatch.partner, null);
+});
+
+Deno.test("required LLM drafts reject null and two blank fields", () => {
+  for (const draft of [null, { opening: "", explanation: "" }, { opening: " \n", explanation: "\t " }]) {
+    assertThrows(() => requireNotificationDraft(draft), Error, "The model returned an empty notification.");
+  }
+
+  const openingOnly = { opening: "I found an orange for you!", explanation: "" };
+  const explanationOnly = { opening: "", explanation: "They meet your stated preferences." };
+  assertEquals(requireNotificationDraft(openingOnly), openingOnly);
+  assertEquals(requireNotificationDraft(explanationOnly), explanationOnly);
+});
+
+Deno.test("openings cannot contradict either match outcome or promise more than the result", () => {
+  for (const opening of [
+    "I couldn't find an orange for you this time.",
+    "You did not match with an orange.",
+    "I found an apple for you!",
+    "I found an orange for you! Actually, there was no match.",
+    "You and the orange are a perfect match!",
+  ]) {
+    const message = renderNotification({ opening, explanation: "" }, incoming);
+    assertEquals(message.split("\n\n")[0], "I found an orange for you!");
+  }
+
+  const { incoming: noMatch } = notificationContexts({
+    incoming: apple, ranked: [], matched: false, candidateCount: 0,
+  });
+  const message = renderNotification({ opening: "Good news, you matched with an orange!", explanation: "" }, noMatch);
+  assertEquals(message.split("\n\n")[0], "We didn't find a match this round.");
+  const approved = "I couldn't find a suitable match for you this time.";
+  assertEquals(renderNotification({ opening: approved, explanation: "" }, noMatch).split("\n\n")[0], approved);
+});
+
+Deno.test("end markers are removed from new replies and saved conversations", () => {
+  const opening = "I found an orange for you!";
+  const explanation = "Your match weighs 188 g, has a stem and an extra shiny finish, and is worm-free. They meet 80% of your preferences, with 89% mutual compatibility.";
+  const expected = `${opening}\n\n${explanation}`;
+  for (const suffix of [" Message ends.", "\n\nMessage ends.\n", "\nMESSAGE ENDS. Message ends."]) {
+    const draft = requireNotificationDraft({ opening, explanation: explanation + suffix });
+    assertEquals(renderNotification(draft, incoming), expected);
+    assertEquals(formatSavedNotification(expected + suffix, incoming), expected);
+  }
+  assertThrows(() => requireNotificationDraft({ opening: "", explanation: "Message ends." }), Error, "The model returned an empty notification.");
+});
+
+Deno.test("standalone fruit labels at the end are removed without clipping a sentence", () => {
+  const opening = "I found an orange for you!";
+  const explanation = "Your match weighs 188 g, has a stem and an extra shiny finish, and is worm-free. They meet 80% of your preferences, with 89% mutual compatibility. I'm glad I could introduce you to an orange.";
+  const expected = `${opening}\n\n${explanation}`;
+  for (const suffix of [" Apple.", "\nOrange", "\n\nOrange. Message ends."]) {
+    assertEquals(formatSavedNotification(expected + suffix, incoming), expected);
+    assertEquals(renderNotification(requireNotificationDraft({ opening, explanation: explanation + suffix }), incoming), expected);
+  }
+  assertEquals(formatSavedNotification(expected, incoming), expected);
+  assertThrows(() => requireNotificationDraft({ opening: "", explanation: "Orange." }), Error, "The model returned an empty notification.");
 });

@@ -2,7 +2,13 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { matchDatabase, type MatchRun } from "./match-data.ts";
-import { notificationContexts, renderNotification, type NotificationContext } from "./notification-copy.ts";
+import {
+  notificationContexts,
+  outcomeOpenings,
+  renderNotification,
+  requireNotificationDraft,
+  type NotificationContext,
+} from "./notification-copy.ts";
 
 const messageSchema = z.object({
   opening: z.string().describe("One friendly sentence announcing the outcome to the recipient."),
@@ -41,7 +47,7 @@ export async function sendNotifications(run: MatchRun, getEnv: ReadEnvironment) 
 
   function describeRecipient(context: NotificationContext | null): string {
     if (!context) return "";
-    const heading = `Message to the ${context.recipient}`;
+    const heading = `Message to the ${context.recipient}. Allowed openings: ${JSON.stringify(outcomeOpenings(context))}.`;
     if (context.noMatchReason) return `${heading}. No match this round. ${context.noMatchReason}`;
 
     const fit = context.preferenceFit
@@ -69,16 +75,16 @@ export async function sendNotifications(run: MatchRun, getEnv: ReadEnvironment) 
     abortSignal: AbortSignal.timeout(25_000),
     system: [
       "Write one friendly matchmaker note for each recipient provided. The JSON keys name the recipients.",
-      "Tell them the outcome in the opening. In the explanation, start with Your match and describe the supplied traits of their partner in flowing prose.",
+      "Copy one allowed opening exactly. For a match, start the explanation with Your match and describe the supplied traits of their partner in flowing prose.",
       "Use each listed trait and measurement. Finish with the recipient's preference fit when supplied, then mutual compatibility. State each score once.",
       "For no match, explain the reason without scores. Return null for a recipient with no message.",
+      "End the message after the last sentence addressed to the fruit. Omit end markers, sign-offs, and standalone fruit labels.",
     ].join(" "),
     prompt: [describeRecipient(apple), describeRecipient(orange)].filter(Boolean).join("\n\n"),
   });
 
-  const incomingDraft = output[incoming.recipient];
-  const partnerDraft = partner ? output[partner.recipient] : null;
-  if (!incomingDraft || (partner && !partnerDraft)) throw new Error("The model returned an incomplete notification.");
+  const incomingDraft = requireNotificationDraft(output[incoming.recipient]);
+  const partnerDraft = partner ? requireNotificationDraft(output[partner.recipient]) : null;
   await matchDatabase(getEnv).saveNotification(run.key, {
     incoming: renderNotification(incomingDraft, incoming, partner),
     partner: partner && partnerDraft ? renderNotification(partnerDraft, partner, incoming) : null,
