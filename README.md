@@ -58,18 +58,20 @@ Now that we have our data and access to it, we need to implement the core of our
    - `communicatePreferences(fruit)` - Returns a human-readable description of what the fruit is looking for in a match
    - Both functions have extensive variability with multiple templates and phrasings
 
-3. **Store the new fruit in SurrealDB** 🔲 *TODO*
-   - Connect to SurrealDB instance
-   - Insert the fruit record with attributes and preferences
+3. **Store the new fruit in SurrealDB** ✅ *Implemented*
+   - Connect to SurrealDB through its HTTP RPC interface
+   - Persist the fruit record and matchmaking results within a single database transaction
 
-4. **Match the fruit to potential partners** 🔲 *TODO*
+4. **Match the fruit to potential partners** ✅ *Implemented*
    - Query existing fruits of the opposite type from SurrealDB
-   - Calculate compatibility scores based on preference matching
-   - Return ranked matches
+   - Calculate bidirectional preference satisfaction scores
+   - Compute mutual compatibility using the harmonic mean
+   - Apply a minimum directional threshold of 60% and return the top five ranked candidates
 
-5. **Communicate matching results via LLM** 🔲 *TODO*
-   - Generate natural language response about the matches
-   - Include match explanations and compatibility scores if time allows
+5. **Communicate matching results via LLM** ✅ *Implemented*
+   - Generate personalized messages for both matched fruits through a single structured LLM request using the AI SDK
+   - Include match explanations and compatibility scores
+   - Apply rule-based validation and handle incomplete responses using verified matchmaking results
 
 #### Running the app locally
 
