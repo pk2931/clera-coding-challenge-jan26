@@ -7,10 +7,21 @@
     "supabase": "supabase",
     "supabase:start": "supabase start",
     "supabase:stop": "supabase stop",
-    "supabase:functions:serve": "supabase functions serve"
+    "supabase:functions:serve": "supabase functions serve",
+    "db:seed": "node --env-file-if-exists=.env scripts/seed.ts",
+    "test": "deno test --config supabase/functions/_shared/deno.json supabase/functions/_shared/",
+    "trigger:dev": "node --env-file-if-exists=.env node_modules/trigger.dev/dist/esm/index.js dev"
   },
   "devDependencies": {
-    "supabase": "^2.23.4"
-  }
+    "deno": "^2.9.9",
+    "supabase": "^2.23.4",
+    "trigger.dev": "4.9.10"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^3.0.150",
+    "@trigger.dev/sdk": "^4.9.10",
+    "ai": "^6.0.351",
+    "zod": "^4.6.7"
+  },
+  "type": "module"
 }
-

@@ -1,5 +1,7 @@
 # Coding Challenge - Matchmaking System
 
+Pearings is a Next.js dashboard for inspecting two-sided apple and orange matches. See [Run Pearings locally](#run-pearings-locally) for the reviewer walkthrough, configuration, and tests.
+
 ## Introduction
 
 Hey! Welcome to our little take home challenge. We won't force Leetcode problems down your throat. Instead, what we do here at Clera is build, so therefore, we expect you to build cool stuff too!
@@ -56,47 +58,24 @@ Now that we have our data and access to it, we need to implement the core of our
    - `communicatePreferences(fruit)` - Returns a human-readable description of what the fruit is looking for in a match
    - Both functions have extensive variability with multiple templates and phrasings
 
-3. **Store the new fruit in SurrealDB** 🔲 *TODO*
-   - Connect to SurrealDB instance
-   - Insert the fruit record with attributes and preferences
+3. **Store the new fruit in SurrealDB** ✅ *Implemented*
+   - Connect to SurrealDB through its HTTP RPC interface
+   - Persist the fruit record and matchmaking results within a single database transaction
 
-4. **Match the fruit to potential partners** 🔲 *TODO*
+4. **Match the fruit to potential partners** ✅ *Implemented*
    - Query existing fruits of the opposite type from SurrealDB
-   - Calculate compatibility scores based on preference matching
-   - Return ranked matches
+   - Calculate bidirectional preference satisfaction scores
+   - Compute mutual compatibility using the harmonic mean
+   - Apply a minimum directional threshold of 60% and return the top five ranked candidates
 
-5. **Communicate matching results via LLM** 🔲 *TODO*
-   - Generate natural language response about the matches
-   - Include match explanations and compatibility scores if time allows
+5. **Communicate matching results via LLM** ✅ *Implemented*
+   - Generate personalized messages for both matched fruits through a single structured LLM request using the AI SDK
+   - Include match explanations and compatibility scores
+   - Apply rule-based validation and handle incomplete responses using verified matchmaking results
 
-#### Running the Backend Locally
+#### Running the app locally
 
-```bash
-# Start Supabase local environment (from project root)
-npx supabase start
-
-# Serve edge functions (in a separate terminal)
-npx supabase functions serve --no-verify-jwt
-
-# Test the functions
-curl http://127.0.0.1:54321/functions/v1/get-incoming-apple -H "Content-Type: application/json" -d '{}'
-curl http://127.0.0.1:54321/functions/v1/get-incoming-orange -H "Content-Type: application/json" -d '{}'
-```
-
-#### Running the Frontend Locally
-
-```bash
-# Navigate to frontend directory
-cd frontend
-
-# Install dependencies
-pnpm install
-
-# Start the development server
-pnpm dev
-```
-
-The frontend will be available at `http://localhost:3000`. The dashboard is at `/dashboard`.
+See [Run Pearings locally](#run-pearings-locally) for the working app setup.
 
 ### Visualization
 
@@ -156,3 +135,84 @@ Root
 ├── package.json                       # Root dependencies (supabase CLI)
 └── README.md                          # This file
 ```
+
+## Run Pearings locally
+
+You need Node.js 22 or later, pnpm 11, and a running Docker daemon. An OpenRouter API key enables the match messages.
+
+1. Install dependencies from the repository root.
+
+   ```bash
+   pnpm install
+   pnpm --dir frontend install
+   test -f .env || cp .env.example .env
+   ```
+
+   Set `SURREAL_PASSWORD` in `.env` to a password for your local SurrealDB. Set `OPENAI_API_KEY` to your OpenRouter key to enable match messages. The example config uses the OpenRouter API and `nvidia/nemotron-3.5-super-vl:free`. Keep your local values in `.env`. The checked-in template contains placeholders.
+
+2. Start SurrealDB and seed the fruit pool. Replace `YOUR_LOCAL_PASSWORD` with the same value you set in `.env`.
+
+   ```bash
+   docker run -d --name clera-matchmaking-surreal \
+     --user 0:0 -p 127.0.0.1:8000:8000 -v clera-matchmaking-db-data:/data \
+     surrealdb/surrealdb:v2.6.3 start --user root --pass 'YOUR_LOCAL_PASSWORD' surrealkv:/data/demo
+   pnpm db:seed
+   ```
+
+   The seed command can be rerun safely. For subsequent sessions, start the existing container with `docker start clera-matchmaking-surreal`.
+
+3. Start Supabase, then serve the Edge Functions in a terminal.
+
+   ```bash
+   pnpm supabase:start
+   pnpm supabase:functions:serve --no-verify-jwt --env-file .env
+   ```
+
+   These commands target a local demo. The default edge database host is `host.docker.internal`. On Linux, configure `SURREAL_EDGE_URL` with a database URL reachable from the Edge Runtime's container.
+
+4. Open another terminal and run the frontend.
+
+   ```bash
+   pnpm --dir frontend dev
+   ```
+
+   Open `/dashboard` on the port shown by Next.js. Choose **Apple**, click **New conversation**, and expand a candidate to inspect the checks for both sides. Repeat with **Orange**, then select either conversation in the history to revisit its transcript. The overview shows the match rate, average mutual fit, and number of runs with saved messages.
+
+### Environment variables
+
+| Variable | Where it is used |
+| --- | --- |
+| `SURREAL_URL` | Database URL for the seed script and local Trigger.dev worker. |
+| `SURREAL_EDGE_URL` | Database URL as seen by the Supabase Edge Runtime. |
+| `SURREAL_USER`, `SURREAL_PASSWORD`, `SURREAL_NS`, `SURREAL_DB` | Credentials and data location shared by the seed script, Edge Functions, and worker. |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | OpenAI-compatible configuration for the AI SDK. The supplied URL is OpenRouter’s. |
+| `TRIGGER_PROJECT_REF`, `TRIGGER_SECRET_KEY` | Optional Trigger.dev development project and task-trigger credentials. |
+| `SUPABASE_FUNCTIONS_URL`, `SUPABASE_ANON_KEY` | Optional proxy overrides in `frontend/.env.local` for a different Supabase gateway. |
+
+With an empty `TRIGGER_SECRET_KEY`, the Edge Functions generate messages directly. If the model is unavailable, the conversation and its scores are still saved and the dashboard shows a notification error.
+
+### Trigger.dev development worker
+
+The Edge Functions can write messages directly through the AI SDK for a local run. To run message generation as a background job:
+
+1. Create a Trigger.dev project and use its Development environment. Add the project reference and a Development API key with task-trigger access as `TRIGGER_PROJECT_REF` and `TRIGGER_SECRET_KEY` in `.env`.
+2. Run `pnpm exec trigger login`, then `pnpm trigger:dev` from the root. Keep the worker running. It needs the same `OPENAI_API_KEY` and access to the same SurrealDB namespace and database.
+3. Restart the function server so it reads the trigger key. The dashboard polls SurrealDB through the read function and displays the messages when the worker saves them.
+
+## How it works
+
+- **Storage.** SurrealDB holds the seed pool, incoming fruits, and conversation outcomes. A transaction saves the new fruit and its run together. Both Edge Functions use the same matcher and take their candidates from the opposite-type pool.
+- **Preference checks.** Each fruit scores the fraction of its stated preferences that the other fruit satisfies. Ranges include their bounds. Unspecified preferences are ignored, and a fruit with no preferences gets full fit in that direction. Unknown traits get no credit and appear as unknown in the checks.
+- **Ranking.** A pair qualifies when both directions reach 60%. Qualified pairs come first and are ranked by the harmonic mean of their two scores, which penalizes imbalance. Ties break by candidate ID. The best qualifying candidate is recommended, and the top five candidates are shown for inspection.
+- **Notifications.** One structured AI SDK request writes both complete match messages using the verified preference checks and scores. The app checks that each explanation covers the recipient’s satisfied preferences and includes the correct scores, with a plain-language fallback for incomplete replies. In Trigger.dev mode, a background task generates and stores those messages with retries. Scores and the transcript stay visible if message generation fails.
+- **Metrics.** Match rate uses all conversation starts as the denominator. Average mutual fit uses only recommended pairs. Results delivered counts runs whose model-generated messages were saved.
+
+## Checks
+
+```bash
+pnpm test
+pnpm --dir frontend lint
+pnpm --dir frontend build
+```
+
+The Deno tests cover fruit generation, two-sided scoring, and recipient-specific explanations. A live demo uses the local Supabase gateway, SurrealDB, and the configured OpenRouter model.
