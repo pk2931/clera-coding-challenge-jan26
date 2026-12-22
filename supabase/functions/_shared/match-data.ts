@@ -1,7 +1,7 @@
 import type { FruitType } from "./generateFruit.ts";
 import type { Candidate, StoredFruit } from "./matching.ts";
 import { surreal } from "./surreal.ts";
-import { completeNotification, notificationReasons } from "./notification-copy.ts";
+import { formatSavedNotification, notificationContexts } from "./notification-copy.ts";
 
 export type NotificationMessages = {
   incoming: string;
@@ -34,12 +34,14 @@ export type DashboardData = {
 
 function withReadableMessages(run: MatchRun): MatchRun {
   if (!run.messages) return run;
-  const reasons = notificationReasons(run);
+  const contexts = notificationContexts(run);
   return {
     ...run,
     messages: {
-      incoming: completeNotification(run.messages.incoming, reasons.incoming),
-      partner: run.messages.partner ? completeNotification(run.messages.partner, reasons.partner) : null,
+      incoming: formatSavedNotification(run.messages.incoming, contexts.incoming, contexts.partner),
+      partner: run.messages.partner && contexts.partner
+        ? formatSavedNotification(run.messages.partner, contexts.partner, contexts.incoming)
+        : null,
     },
   };
 }

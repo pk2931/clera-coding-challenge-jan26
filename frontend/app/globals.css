@@ -79,6 +79,7 @@ button:disabled { cursor: wait; opacity: .65; }
 .message h3, .outcome h3 { font-size: 13px; font-weight: 700; }
 .message h3 span { font-weight: 500; color: var(--muted); }
 .message p { margin-top: 5px; font-size: 13px; line-height: 1.55; }
+.message.result p { white-space: pre-line; }
 .outcome { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--green-tint); border-radius: 10px; padding: 12px 15px; color: #2b573f; }
 .outcome p { font-size: 12px; }
 .outcome strong { white-space: nowrap; font-size: 20px; font-variant-numeric: tabular-nums; }

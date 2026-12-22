@@ -1,12 +1,12 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import type { FruitType } from "./generateFruit.ts";
 import { matchDatabase, type MatchRun } from "./match-data.ts";
-import { completeNotification, notificationReasons } from "./notification-copy.ts";
+import { notificationContexts, renderNotification, type NotificationContext } from "./notification-copy.ts";
 
-const notificationSchema = z.object({
-  message: z.string().describe("Ready-to-send match result with an explanation addressed to the recipient."),
+const messageSchema = z.object({
+  opening: z.string().describe("One friendly sentence announcing the outcome to the recipient."),
+  explanation: z.string().describe("One natural paragraph covering every verified preference and the supplied scores."),
 });
 
 export type ReadEnvironment = (name: string) => string | undefined;
@@ -35,36 +35,52 @@ export async function sendNotifications(run: MatchRun, getEnv: ReadEnvironment) 
       });
     } : undefined,
   });
-  const partnerType = run.matched ? run.ranked[0]?.fruit.type : undefined;
-  const reasons = notificationReasons(run);
-  const model = openai.chat(modelId);
-  const abortSignal = AbortSignal.timeout(25_000);
+  const { incoming, partner } = notificationContexts(run);
+  const apple = incoming.recipient === "apple" ? incoming : partner;
+  const orange = incoming.recipient === "orange" ? incoming : partner;
 
-  async function writeMessage(recipient: FruitType, partner: FruitType | undefined, facts: string[]) {
-    const { output } = await generateText({
-      model,
-      output: Output.object({ schema: notificationSchema }),
-      maxOutputTokens: 350,
-      maxRetries: 1,
-      abortSignal,
-      system: [
-        "Write a warm, brief matchmaker note addressed directly to the recipient.",
-        "Give the outcome in your own words, then include at least one supplied reason sentence exactly as written.",
-        "Use only the supplied facts.",
-      ].join(" "),
-      prompt: [
-        `You are writing to an ${recipient}. ${partner ? `Their match is an ${partner}.` : "No candidate qualified for a match."}`,
-        "Available reasons for this recipient:",
-        ...facts,
-      ].join("\n"),
-    });
-    if (!output.message.trim()) throw new Error("The model returned an empty notification.");
-    return completeNotification(output.message, facts);
+  function describeRecipient(context: NotificationContext | null): string {
+    if (!context) return "";
+    const heading = `Message to the ${context.recipient}`;
+    if (context.noMatchReason) return `${heading}. No match this round. ${context.noMatchReason}`;
+
+    const fit = context.preferenceFit
+      ? `Preference fit for this recipient: ${context.preferenceFit.percent}%.`
+      : "This recipient left their preferences open.";
+    return [
+      `${heading}. Their match is the ${context.matchedWith}.`,
+      `Verified traits of the matched ${context.matchedWith}:`,
+      ...context.verifiedPartnerTraits.map(({ predicate }) => `- ${predicate}`),
+      fit,
+      `Mutual compatibility: ${context.mutualCompatibility}%.`,
+    ].join("\n");
   }
 
-  const [incoming, partner] = await Promise.all([
-    writeMessage(run.incoming.type, partnerType, reasons.incoming),
-    partnerType ? writeMessage(partnerType, run.incoming.type, reasons.partner) : null,
-  ]);
-  await matchDatabase(getEnv).saveNotification(run.key, { incoming, partner }, null);
+  const { output } = await generateText({
+    model: openai.chat(modelId),
+    output: Output.object({
+      schema: z.object({
+        apple: apple ? messageSchema.describe("Addressed to the apple.") : z.null(),
+        orange: orange ? messageSchema.describe("Addressed to the orange.") : z.null(),
+      }),
+    }),
+    maxOutputTokens: 500,
+    maxRetries: 0,
+    abortSignal: AbortSignal.timeout(25_000),
+    system: [
+      "Write one friendly matchmaker note for each recipient provided. The JSON keys name the recipients.",
+      "Tell them the outcome in the opening. In the explanation, start with Your match and describe the supplied traits of their partner in flowing prose.",
+      "Use each listed trait and measurement. Finish with the recipient's preference fit when supplied, then mutual compatibility. State each score once.",
+      "For no match, explain the reason without scores. Return null for a recipient with no message.",
+    ].join(" "),
+    prompt: [describeRecipient(apple), describeRecipient(orange)].filter(Boolean).join("\n\n"),
+  });
+
+  const incomingDraft = output[incoming.recipient];
+  const partnerDraft = partner ? output[partner.recipient] : null;
+  if (!incomingDraft || (partner && !partnerDraft)) throw new Error("The model returned an incomplete notification.");
+  await matchDatabase(getEnv).saveNotification(run.key, {
+    incoming: renderNotification(incomingDraft, incoming, partner),
+    partner: partner && partnerDraft ? renderNotification(partnerDraft, partner, incoming) : null,
+  }, null);
 }

@@ -1,94 +1,179 @@
-import type { ShineFactor } from "./generateFruit.ts";
+import type { FruitType, ShineFactor } from "./generateFruit.ts";
 import type { MatchRun } from "./match-data.ts";
 import type { Direction, PreferenceCheck } from "./matching.ts";
 
-const shineNames: Record<ShineFactor, string> = {
-  dull: "matte",
-  neutral: "standard",
-  shiny: "shiny",
-  extraShiny: "extra shiny",
+type VerifiedFact = {
+  predicate: string;
+  phrase: string;
 };
 
-const attributeLabels: Record<string, string> = {
-  hasstem: "stem",
-  hasleaf: "leaf",
-  hasworm: "worms",
-  shinefactor: "shine",
-  haschemicals: "chemical treatment",
-  extrashiny: "extra shiny",
+export type NotificationContext = {
+  recipient: FruitType;
+  matchedWith: FruitType | null;
+  verifiedPartnerTraits: VerifiedFact[];
+  preferenceFit: { met: number; total: number; percent: number } | null;
+  mutualCompatibility: number | null;
+  noMatchReason?: string;
 };
 
-function satisfiedPreference({ trait, wanted, actual }: PreferenceCheck): string {
+export type NotificationDraft = {
+  opening: string;
+  explanation: string;
+};
+
+const shineFacts: Record<ShineFactor, string> = {
+  dull: "a matte finish",
+  neutral: "a neutral shine",
+  shiny: "a shiny finish",
+  extraShiny: "an extra shiny finish",
+};
+
+const internalAttributes = /\b(?:hasStem|hasLeaf|hasWorm|shineFactor|hasChemicals|extraShiny)\b/i;
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+
+function satisfiedFact({ trait, wanted, actual }: PreferenceCheck): VerifiedFact {
   switch (trait) {
     case "size":
     case "weight": {
-      const unit = trait === "weight" ? " g" : "";
-      const value = `${actual}${unit}`;
-      if (typeof wanted === "object" && !Array.isArray(wanted)) {
-        const { min, max } = wanted;
-        if (min !== undefined && max !== undefined) {
-          return `Their ${trait} of ${value} is within your preferred range of ${min}–${max}${unit}.`;
-        }
-        if (min !== undefined) {
-          return `Their ${trait} of ${value} meets your minimum of ${min}${unit}.`;
-        }
-        if (max !== undefined) {
-          return `Their ${trait} of ${value} is at or below your limit of ${max}${unit}.`;
-        }
+      const phrase = trait === "weight" ? `${actual} g` : `size of ${actual}`;
+      const measurement = trait === "weight" ? `weighs ${phrase}` : `has a ${phrase}`;
+      const range = typeof wanted === "object" && !Array.isArray(wanted) ? wanted : {};
+      if (range.min !== undefined && range.max !== undefined) {
+        return { predicate: `${measurement} within your preferred range of ${range.min}–${range.max}`, phrase };
       }
-      return `Their ${trait} of ${value} fits your preference.`;
+      if (range.min !== undefined) {
+        return { predicate: `${measurement} (your minimum was ${range.min})`, phrase };
+      }
+      if (range.max !== undefined) {
+        return { predicate: `${measurement} (your limit was ${range.max})`, phrase };
+      }
+      return { predicate: measurement, phrase };
     }
     case "hasStem":
-      return actual ? "They have the stem you wanted." : "They're stemless, as you wanted.";
+      return actual ? { predicate: "has a stem", phrase: "a stem" } : { predicate: "is stemless", phrase: "stemless" };
     case "hasLeaf":
-      return actual ? "They have the leaf you wanted." : "They're leafless, as you wanted.";
+      return actual ? { predicate: "has a leaf", phrase: "a leaf" } : { predicate: "is leafless", phrase: "leafless" };
     case "hasWorm":
-      return actual ? "They have a worm, as you requested." : "They're worm-free, as you wanted.";
+      return actual ? { predicate: "has a worm", phrase: "a worm" } : { predicate: "is worm-free", phrase: "worm-free" };
     case "hasChemicals":
       return actual
-        ? "They have been treated with chemicals, as you requested."
-        : "They're free of chemical treatment, as you wanted.";
-    case "shineFactor":
-      return `Their ${shineNames[actual as ShineFactor]} finish fits your preference.`;
+        ? { predicate: "has been treated with chemicals", phrase: "treated with chemicals" }
+        : { predicate: "is free of chemical treatment", phrase: "free of chemical treatment" };
+    case "shineFactor": {
+      const phrase = shineFacts[actual as ShineFactor];
+      return { predicate: `has ${phrase}`, phrase };
+    }
   }
 }
 
-function matchReasons(fit: Direction, reverseFit: Direction): string[] {
-  const reasons = fit.checks.filter(({ status }) => status === "met").map(satisfiedPreference);
-  if (reasons.length > 0) return reasons;
-
-  const total = reverseFit.checks.length;
-  if (total === 0) return ["You both left your preferences open."];
-  const satisfied = reverseFit.checks.filter(({ status }) => status === "met").length;
-  const coverage = satisfied === total ? "all" : `${satisfied} of ${total}`;
-  return [`You left your preferences open, and you met ${coverage} of your partner’s preferences.`];
-}
-
-export function notificationReasons(run: Pick<MatchRun, "ranked" | "matched" | "candidateCount">) {
-  const best = run.ranked[0];
-  if (run.matched && best) {
-    return {
-      incoming: matchReasons(best.incomingFit, best.partnerFit),
-      partner: matchReasons(best.partnerFit, best.incomingFit),
-    };
-  }
+function matchedContext(
+  recipient: FruitType,
+  matchedWith: FruitType,
+  fit: Direction,
+  mutualScore: number,
+): NotificationContext {
+  const verifiedPartnerTraits = fit.checks.filter(({ status }) => status === "met").map(satisfiedFact);
   return {
-    incoming: [run.candidateCount
-      ? "None of the candidates met enough preferences on both sides."
-      : "There are no potential partners in the pool yet."],
-    partner: [],
+    recipient,
+    matchedWith,
+    verifiedPartnerTraits,
+    preferenceFit: fit.checks.length ? {
+      met: verifiedPartnerTraits.length,
+      total: fit.checks.length,
+      percent: Math.round(fit.score * 100),
+    } : null,
+    mutualCompatibility: Math.round(mutualScore * 100),
   };
 }
 
-export function completeNotification(message: string, reasons: string[]): string {
-  const readable = message.trim().replace(
-    /\b(?:hasStem|hasLeaf|hasWorm|shineFactor|hasChemicals|extraShiny)\b/gi,
-    (field) => attributeLabels[field.toLowerCase()],
-  );
-  const normalized = readable.toLowerCase().replace(/’/g, "'");
-  if (!reasons.length || reasons.some((reason) => normalized.includes(reason.toLowerCase().replace(/’/g, "'")))) {
-    return readable;
+export function notificationContexts(
+  run: Pick<MatchRun, "ranked" | "matched" | "candidateCount"> & { incoming: { type: FruitType } },
+) {
+  const type = run.incoming.type;
+  const best = run.ranked[0];
+  if (run.matched && best) {
+    return {
+      incoming: matchedContext(type, best.fruit.type, best.incomingFit, best.mutualScore),
+      partner: matchedContext(best.fruit.type, type, best.partnerFit, best.mutualScore),
+    };
   }
-  const punctuation = /[.!?]$/.test(readable) ? "" : ".";
-  return readable ? `${readable}${punctuation} ${reasons[0]}` : reasons[0];
+
+  const incoming: NotificationContext = {
+    recipient: type,
+    matchedWith: null,
+    verifiedPartnerTraits: [],
+    preferenceFit: null,
+    mutualCompatibility: null,
+    noMatchReason: run.candidateCount
+      ? "None of the candidates met enough preferences on both sides."
+      : "There are no potential partners in the pool yet.",
+  };
+  return { incoming, partner: null };
+}
+
+function fallbackExplanation(context: NotificationContext): string {
+  if (context.noMatchReason) return context.noMatchReason;
+
+  const { verifiedPartnerTraits, preferenceFit, mutualCompatibility } = context;
+  const summary = preferenceFit
+    ? `Your match ${list.format(verifiedPartnerTraits.map(({ predicate }) => predicate))}. That covers ${preferenceFit.met} of your ${preferenceFit.total} stated ${preferenceFit.total === 1 ? "preference" : "preferences"} (${preferenceFit.percent}%).`
+    : "You left your preferences open, so we could consider a wider range of partners.";
+  return `${summary} Together, you scored ${mutualCompatibility}% for mutual compatibility.`;
+}
+
+function coversOutcome(explanation: string, context: NotificationContext, other: NotificationContext | null): boolean {
+  const text = explanation.toLowerCase().replace(/\s+/g, " ").replace(/\bgrams\b/g, "g").replace(/\b(\d{1,3}) percent\b/g, "$1%");
+  if (internalAttributes.test(text) || (text.match(/\bas you wanted\b/g)?.length ?? 0) > 1) return false;
+  if (!explanation) return false;
+
+  const percentages = [...text.matchAll(/\b(\d{1,3})\s*%/g)].map((match) => Number(match[1]));
+  if (context.noMatchReason) {
+    const reasonPhrase = context.noMatchReason.includes("pool") ? "potential partners" : "both sides";
+    return percentages.length === 0 && text.includes(reasonPhrase);
+  }
+
+  const describesPartner = !context.preferenceFit || /^(?:your match|your partner|the apple|the orange)\b/.test(text);
+  const expectedScores = context.preferenceFit
+    ? [context.preferenceFit.percent, context.mutualCompatibility]
+    : [context.mutualCompatibility];
+  const includesPhrase = (phrase: string) => {
+    const literal = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${literal}\\b`, "i").test(text);
+  };
+  const ownPhrases = new Set(context.verifiedPartnerTraits.map(({ phrase }) => phrase));
+  const crossed = other?.verifiedPartnerTraits.some(({ phrase }) => !ownPhrases.has(phrase) && includesPhrase(phrase));
+  return !crossed && describesPartner && percentages.length === expectedScores.length &&
+    percentages.every((score, index) => score === expectedScores[index]) &&
+    /\b(?:mutual|overall|together|compatibility)\b/.test(text) &&
+    (context.preferenceFit ? /\bpreferences?\b/.test(text) : /\bpreferences?\b.*\bopen\b/.test(text)) &&
+    context.verifiedPartnerTraits.every(({ phrase }) => includesPhrase(phrase));
+}
+
+export function renderNotification(
+  draft: NotificationDraft,
+  context: NotificationContext,
+  other: NotificationContext | null = null,
+): string {
+  const rawOpening = draft.opening.trim();
+  const overstated = context.mutualCompatibility !== 100 && /\bperfect match\b/i.test(rawOpening);
+  const namesPartner = !context.matchedWith || new RegExp(`\\b${context.matchedWith}\\b`, "i").test(rawOpening);
+  const opening = rawOpening && namesPartner && !overstated && !internalAttributes.test(rawOpening)
+    ? rawOpening
+    : context.matchedWith
+      ? `I found an ${context.matchedWith} for you!`
+      : "We didn't find a match this round.";
+  const explanation = draft.explanation.trim();
+  return `${opening}\n\n${coversOutcome(explanation, context, other) ? explanation : fallbackExplanation(context)}`;
+}
+
+export function formatSavedNotification(
+  message: string,
+  context: NotificationContext,
+  other: NotificationContext | null = null,
+): string {
+  const [opening, ...explanation] = message.trim().split(/\n\s*\n/);
+  return renderNotification({
+    opening: explanation.length ? opening : "",
+    explanation: explanation.join("\n\n"),
+  }, context, other);
 }

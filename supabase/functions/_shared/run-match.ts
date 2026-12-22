@@ -58,7 +58,9 @@ export async function runMatch(type: FruitType): Promise<MatchRun> {
         ? "Set OPENAI_API_KEY to generate match messages."
         : status === 404
           ? "The configured model endpoint is unavailable. The match and its scores were saved."
-          : "Could not generate match messages. Check the model and API key.";
+          : status === 429
+            ? "The model provider’s request limit was reached. The match and its scores were saved."
+            : "Could not generate match messages. Check the model and API key.";
     await database.saveNotification(key, null, message);
   }
 
